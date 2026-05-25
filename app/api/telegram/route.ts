@@ -36,53 +36,62 @@ async function sendTelegramMessage(chatId: number, text: string) {
 
 async function getGeminiResponse(prompt: string): Promise<string> {
   console.log("[v0] Getting Gemini response for prompt:", prompt.substring(0, 50))
+  console.log("[v0] GEMINI_API_KEY exists:", !!GEMINI_API_KEY)
   
   if (!GEMINI_API_KEY) {
     console.log("[v0] GEMINI_API_KEY not found, returning echo response")
-    return `Echo: ${prompt}`
+    return `I received your message: "${prompt}"\n\n(Gemini API key not configured yet)`
   }
 
   try {
-    const response = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=${GEMINI_API_KEY}`,
-      {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          contents: [
-            {
-              parts: [
-                {
-                  text: prompt,
-                },
-              ],
-            },
-          ],
-          generationConfig: {
-            temperature: 0.7,
-            maxOutputTokens: 1024,
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=${GEMINI_API_KEY}`
+    console.log("[v0] Calling Gemini API...")
+    
+    const response = await fetch(url, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        contents: [
+          {
+            parts: [
+              {
+                text: prompt,
+              },
+            ],
           },
-        }),
-      }
-    )
+        ],
+        generationConfig: {
+          temperature: 0.7,
+          maxOutputTokens: 1024,
+        },
+      }),
+    })
+
+    console.log("[v0] Gemini API response status:", response.status)
+    const responseText = await response.text()
+    console.log("[v0] Gemini API response body:", responseText.substring(0, 200))
 
     if (!response.ok) {
-      throw new Error(`Gemini API error: ${response.status}`)
+      console.error("[v0] Gemini API error response:", responseText)
+      throw new Error(`Gemini API error: ${response.status} - ${responseText}`)
     }
 
-    const data = await response.json()
+    const data = JSON.parse(responseText)
     const generatedText = data.candidates?.[0]?.content?.parts?.[0]?.text
 
     if (!generatedText) {
+      console.error("[v0] No text in Gemini response:", JSON.stringify(data))
       throw new Error("No response from Gemini")
     }
 
+    console.log("[v0] Gemini response generated successfully")
     return generatedText
   } catch (error) {
     console.error("[v0] Gemini error:", error)
-    return `Echo: ${prompt} (Gemini error)`
+    const errorMsg = error instanceof Error ? error.message : String(error)
+    return `I encountered an error: ${errorMsg}\n\nPlease try again or contact the bot administrator.`
   }
 }
 
