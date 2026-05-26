@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server"
 
 const TELEGRAM_BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN
 const GEMINI_API_KEY = process.env.GEMINI_API_KEY
+const DEEPSEEK_API_KEY = process.env.DEEPSEEK_API_KEY
 
 interface TelegramMessage {
   message?: {
@@ -34,65 +35,111 @@ async function sendTelegramMessage(chatId: number, text: string) {
   return response
 }
 
-async function getGeminiResponse(prompt: string): Promise<string> {
-  console.log("[v0] Getting Gemini response for prompt:", prompt.substring(0, 50))
-  console.log("[v0] GEMINI_API_KEY exists:", !!GEMINI_API_KEY)
+async function getAIResponse(prompt: string): Promise<string> {
+  console.log("[v0] Getting AI response for prompt:", prompt.substring(0, 50))
   
-  if (!GEMINI_API_KEY) {
-    console.log("[v0] GEMINI_API_KEY not found, returning echo response")
-    return `I received your message: "${prompt}"\n\n(Gemini API key not configured yet)`
-  }
-
-  try {
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=${GEMINI_API_KEY}`
-    console.log("[v0] Calling Gemini API...")
-    
-    const response = await fetch(url, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        contents: [
-          {
-            parts: [
-              {
-                text: prompt,
-              },
-            ],
-          },
-        ],
-        generationConfig: {
-          temperature: 0.7,
-          maxOutputTokens: 1024,
+  // Try DeepSeek first (free, better rate limits)
+  if (DEEPSEEK_API_KEY) {
+    console.log("[v0] Using DeepSeek API")
+    try {
+      const response = await fetch("https://api.deepseek.com/chat/completions", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Authorization": `Bearer ${DEEPSEEK_API_KEY}`,
         },
-      }),
-    })
+        body: JSON.stringify({
+          model: "deepseek-chat",
+          messages: [
+            {
+              role: "user",
+              content: prompt,
+            },
+          ],
+          temperature: 0.7,
+          max_tokens: 1024,
+        }),
+      })
 
-    console.log("[v0] Gemini API response status:", response.status)
-    const responseText = await response.text()
-    console.log("[v0] Gemini API response body:", responseText.substring(0, 200))
+      console.log("[v0] DeepSeek API response status:", response.status)
+      const responseText = await response.text()
 
-    if (!response.ok) {
-      console.error("[v0] Gemini API error response:", responseText)
-      throw new Error(`Gemini API error: ${response.status} - ${responseText}`)
+      if (!response.ok) {
+        console.error("[v0] DeepSeek API error:", responseText)
+        throw new Error(`DeepSeek API error: ${response.status}`)
+      }
+
+      const data = JSON.parse(responseText)
+      const generatedText = data.choices?.[0]?.message?.content
+
+      if (!generatedText) {
+        throw new Error("No response from DeepSeek")
+      }
+
+      console.log("[v0] DeepSeek response generated successfully")
+      return generatedText
+    } catch (error) {
+      console.error("[v0] DeepSeek error:", error)
+      // Fall through to Gemini if DeepSeek fails
     }
-
-    const data = JSON.parse(responseText)
-    const generatedText = data.candidates?.[0]?.content?.parts?.[0]?.text
-
-    if (!generatedText) {
-      console.error("[v0] No text in Gemini response:", JSON.stringify(data))
-      throw new Error("No response from Gemini")
-    }
-
-    console.log("[v0] Gemini response generated successfully")
-    return generatedText
-  } catch (error) {
-    console.error("[v0] Gemini error:", error)
-    const errorMsg = error instanceof Error ? error.message : String(error)
-    return `I encountered an error: ${errorMsg}\n\nPlease try again or contact the bot administrator.`
   }
+
+  // Fall back to Gemini if DeepSeek is not available
+  if (GEMINI_API_KEY) {
+    console.log("[v0] Using Gemini API")
+    try {
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=${GEMINI_API_KEY}`
+      
+      const response = await fetch(url, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          contents: [
+            {
+              parts: [
+                {
+                  text: prompt,
+                },
+              ],
+            },
+          ],
+          generationConfig: {
+            temperature: 0.7,
+            maxOutputTokens: 1024,
+          },
+        }),
+      })
+
+      console.log("[v0] Gemini API response status:", response.status)
+      const responseText = await response.text()
+
+      if (!response.ok) {
+        console.error("[v0] Gemini API error:", responseText)
+        throw new Error(`Gemini API error: ${response.status}`)
+      }
+
+      const data = JSON.parse(responseText)
+      const generatedText = data.candidates?.[0]?.content?.parts?.[0]?.text
+
+      if (!generatedText) {
+        throw new Error("No response from Gemini")
+      }
+
+      console.log("[v0] Gemini response generated successfully")
+      return generatedText
+    } catch (error) {
+      console.error("[v0] Gemini error:", error)
+    }
+  }
+
+  // If both APIs are not configured
+  if (!DEEPSEEK_API_KEY && !GEMINI_API_KEY) {
+    return `I received your message: "${prompt}"\n\n(No AI API keys configured - please add DEEPSEEK_API_KEY or GEMINI_API_KEY environment variables)`
+  }
+
+  return "Sorry, I encountered an error processing your request. Please try again later."
 }
 
 export async function POST(request: NextRequest) {
@@ -126,7 +173,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ ok: true })
     }
 
-    const aiResponse = await getGeminiResponse(userMessage)
+    const aiResponse = await getAIResponse(userMessage)
     console.log("[v0] AI response:", aiResponse.substring(0, 100))
     
     await sendTelegramMessage(chatId, aiResponse)
